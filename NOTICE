@@ -1,0 +1,8 @@
+substrate-scaleway
+Copyright 2026 Kamorion
+
+This product installs Agent Substrate (https://github.com/agent-substrate/substrate),
+Copyright 2026 The Agent Substrate Authors, licensed under the Apache License 2.0.
+The kustomize overlays under overlay/ patch manifests of that project and
+reproduce parts of them; terraform/files/grants.sql is adapted from its
+pkg/postgressetup/setup.sql.

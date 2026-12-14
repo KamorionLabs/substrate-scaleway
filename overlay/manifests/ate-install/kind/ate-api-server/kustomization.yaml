@@ -1,7 +1,6 @@
 # Replaces upstream's kind/ate-api-server: snapshots on Scaleway Object
 # Storage instead of rustfs. The Secret substrate-snapshot-s3 (region,
-# endpoint, key) is created by terraform-scw-sharedhosting, stack
-# 18-substrate, before install.sh runs.
+# endpoint, key) is created by ../../../../terraform before install.sh runs.
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 

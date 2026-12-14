@@ -1,72 +1,109 @@
 # substrate-scaleway
 
-Installe [Agent Substrate](https://github.com/agent-substrate/substrate) sur un
-cluster **Scaleway Kapsule** (Kubernetes ≥ 1.37), runtime gVisor, snapshots sur
-Object Storage.
+Run [Agent Substrate](https://github.com/agent-substrate/substrate) on
+**Scaleway Kapsule**: gVisor sandboxes on a dedicated node pool, actor
+snapshots on Scaleway Object Storage, and optionally its database on a
+Scaleway RDB PostgreSQL instance.
 
-L'installeur amont (`ate-setup`) ne connaît que GKE et kind
-([#1782](https://github.com/agent-substrate/substrate/issues/1782)). Ce dépôt
-le lance en mode kind (le chemin S3, générique une fois ses pièces de laptop
-retirées) depuis un checkout de la release épinglée, où deux répertoires sont
-remplacés par `overlay/` :
+Substrate's installer (`ate-setup`) knows two profiles, GKE and kind
+([agent-substrate/substrate#1782](https://github.com/agent-substrate/substrate/issues/1782)).
+This repository is a provider repository in the spirit of
+[substrate-gke](https://github.com/ai-on-gke/substrate-gke):
 
-| Remplacé | Pourquoi |
+- `terraform/` creates what the cluster needs around Substrate;
+- `install.sh` runs `ate-setup` in kind mode, the S3 path, from a pinned
+  release checkout where two directories are replaced by `overlay/`.
+
+| Replaced in the checkout | Why |
 |---|---|
-| `manifests/ate-install/kind/` | Snapshots sur Object Storage (Secret `substrate-snapshot-s3`) au lieu de rustfs ; sans les chemins de credential provider GKE d'`atelet` ([#2669](https://github.com/agent-substrate/substrate/issues/2669)) ; sans collecteur OTel ni Prometheus ; PostgreSQL embarqué redimensionné. |
-| `manifests/ate-install/components/cordon-system-infra-components/` | Tout Substrate (plan de contrôle, PostgreSQL, `atelet`) épinglé sur le pool `ate.dev/sandboxClass=gvisor`. |
+| `manifests/ate-install/kind/` | Snapshots on Object Storage (Secret `substrate-snapshot-s3`) instead of in-cluster rustfs; atelet without GKE's kubelet credential-provider host paths ([#2669](https://github.com/agent-substrate/substrate/issues/2669)); no in-cluster OpenTelemetry collector or Prometheus; bundled PostgreSQL resized. |
+| `manifests/ate-install/components/cordon-system-infra-components/` | Every Substrate workload (control plane, PostgreSQL, atelet) pinned to the `ate.dev/sandboxClass=gvisor` pool. |
 
-## Prérequis (terraform-scw-sharedhosting)
+Tested with Substrate v1.0.1 on Kapsule 1.37 (Cilium, PRO2-XS nodes) and RDB
+PostgreSQL 16.
 
-- `stacks/05-compute` : pool `substrate`, taint `ate.dev/sandboxClass=gvisor:NoSchedule`, labels `ate.dev/sandboxClass=gvisor` et `ate.dev/workloadType=ate-postgres`.
-- `stacks/18-substrate` : namespace `ate-system`, Secret `substrate-snapshot-s3`, bucket de snapshots (projet Scaleway dédié), politique d'admission qui réserve le pool.
-- Poste : `go`, `git`, `kubectl`, Docker démarré (`ate-setup --kind` vérifie `docker info`, sans rien construire).
+## Requirements
 
-## Installer / mettre à jour
+- A Kapsule cluster on Kubernetes **1.37 or later** (`PodCertificateRequest`
+  and `ClusterTrustBundle` served in `certificates.k8s.io/v1`).
+- `go`, `git`, `kubectl`, and a running Docker: `ate-setup --kind` checks
+  `docker info`, although it builds and runs nothing locally here.
 
-```bash
-./install.sh --context admin@sharedhosting-production \
-             --bucket sharedhosting-production-substrate-snapshots
-./install.sh ... --render-only   # rend les manifestes sans toucher au cluster
+## 1. Terraform
+
+```hcl
+module "substrate" {
+  source = "github.com/KamorionLabs/substrate-scaleway//terraform"
+
+  name      = "mycluster"
+  pool      = { cluster_id = "<cluster id>", zone = "fr-par-2" }
+  operators = ["alice", "bob"]
+  rdb       = { instance_id = "...", private_ip = "...", ca_pem = "..." } # optional
+}
 ```
 
-### PostgreSQL externe
+See [`terraform/examples/kapsule`](terraform/examples/kapsule). The module
+creates:
 
-`--postgres-secret substrate-postgres` installe Substrate sur une base
-existante au lieu du PostgreSQL embarqué. Le Secret (namespace `ate-system`)
-porte `ATE_API_POSTGRES_OWNER_CONNECTION_STRING`,
-`ATE_API_POSTGRES_READ_WRITE_CONNECTION_STRING` (`sslmode=verify-ca`,
-`sslrootcert=/run/postgres-server-ca/server-ca.pem`) et `server-ca.pem`.
-La base, ses deux utilisateurs (`substrate_owner`, `substrate_readwrite`,
-qui servent aussi de rôles : aucun droit admin requis) et le schéma
-`substrate` doivent exister avant ; sur Scaleway RDB, le stack
-`18-substrate` de terraform-scw-sharedhosting les crée. Passer du
-PostgreSQL embarqué à une base externe ne migre aucune donnée, et
-l'installeur ne supprime pas l'ancien StatefulSet : le retirer à la main.
+| Resource | Role |
+|---|---|
+| Node pool (optional) | Taint `ate.dev/sandboxClass=gvisor:NoSchedule`, labels `ate.dev/sandboxClass=gvisor` and `ate.dev/workloadType=ate-postgres` (the latter only for an `ate-setup` pre-check). Set `pool = null` to bring your own pool with these. |
+| Project, bucket, IAM key | Snapshot bucket in a Scaleway project of its own, so that the key reaches nothing else. |
+| `ate-system` namespace, Secret `substrate-snapshot-s3` | Region, endpoint and key, read by the overlay. |
+| ValidatingAdmissionPolicy `substrate-pool-reservation` | A pod tolerating the taint must run in a Substrate namespace, or one labeled `substrate.ate.dev/workers=true`, and must select the pool. atelet runs privileged with hostPath mounts: it never lands on other nodes. |
+| `ate-operators` ServiceAccounts (optional) | Bootstrap owners, instead of the shared `ate-system/ate-client`. |
+| RDB database, users, grants Job, Secret `substrate-postgres` (optional) | Database `substrate`, non-admin users `substrate_owner` and `substrate_readwrite` that are their own roles (no `CREATEROLE` needed), schema and grants after upstream's `setup.sql`, DSNs with `sslmode=verify-ca`. |
 
-La version vient de `substrate.version` (tag **et** commit attendu, vérifié).
-Monter de version : lire les notes de release pour `manifests/ate-install/kind`
-et le composant cordon, mettre à jour les deux valeurs, `--render-only`, puis
-installer.
+## 2. Install or upgrade
 
-## Contrat pour les workers
+```bash
+./install.sh --context <kube context> \
+  --bucket <module output snapshot_bucket> \
+  --postgres-secret substrate-postgres \
+  --bootstrap-owners <module output bootstrap_owners> \
+  --ingress-allowed-spiffe-ids spiffe://cluster.local/ns/ate-system/sa/atenet-client
 
-Un namespace qui fait tourner des `WorkerPool` doit porter le label
-`substrate.kamorion.cloud/workers=true`, et chaque `WorkerPool` doit poser
-`template.nodeSelector: {ate.dev/sandboxClass: gvisor}`. La politique
-`substrate-pool-reservation` refuse sinon les pods (un worker hors du pool
-n'aurait pas d'`atelet`).
+./install.sh ... --render-only   # render the manifests, touch nothing
+```
 
-## Limites connues
+The release comes from `substrate.version`: its tag and the commit the tag
+must name, checked before anything is applied. To upgrade, read the release
+notes for changes to `manifests/ate-install/kind` and to the cordon
+component, update both values, run `--render-only`, then install.
 
-- **Propriétaire par défaut** : sans `--ateapi-authz-bootstrap-owners`, le
-  compte de service `ate-system/ate-client` est propriétaire global de
-  l'installation. Le remplacer par les identités des opérateurs avant
-  d'ouvrir l'accès.
-- **Une seule clé S3 pour tous les snapshots** : sur S3, Substrate n'a pas
-  encore de credential par acteur ([#4126](https://github.com/agent-substrate/substrate/issues/4126)).
-  Chaque `atelet` la détient. Données d'essai seulement.
-- **Images de workers publiques** : pas de credential provider kubelet.
-- **Multipart Scaleway** : 1 000 parts au plus par objet. À surveiller sur
-  les gros snapshots mémoire.
-- `ate-setup delete --kind` supprime aussi le namespace `ate-system` et donc
-  le Secret créé par Terraform : réappliquer `18-substrate` avant de réinstaller.
+`--postgres-secret` hands the connection strings and the server CA to
+`ate-setup` through its environment and a temporary file, never on the
+command line. Moving an install from the bundled PostgreSQL to an external
+one migrates no data, and `ate-setup` leaves the old StatefulSet in place:
+remove it by hand.
+
+## 3. Use it
+
+```bash
+kubectl create token alice -n ate-operators --audience api.ate-system.svc --duration=8h > alice.token
+kubectl ate --token-file alice.token get atespaces
+```
+
+Workers: a namespace running `WorkerPool`s needs the label
+`substrate.ate.dev/workers=true`, and each `WorkerPool` needs
+`template.nodeSelector: {ate.dev/sandboxClass: gvisor}`. See
+[`examples/python-counter`](examples/python-counter): a stateful actor with no
+image to build, suspended and resumed on another worker in about 0.5 s with
+memory, root filesystem and volume state intact.
+
+## Known limits
+
+- **One S3 key for every snapshot**: Substrate has no per-actor credential on
+  S3 yet ([#4126](https://github.com/agent-substrate/substrate/issues/4126)),
+  so every atelet holds it.
+- **Public worker images only**: no kubelet image credential provider.
+- **Scaleway multipart limit**: 1,000 parts per object; watch large memory
+  snapshots.
+- `ate-setup delete --kind` deletes the `ate-system` namespace, Terraform's
+  Secrets included: re-apply Terraform before reinstalling.
+- Not every `ate-setup` feature goes through this path: microVM classes,
+  the demos and benchmarks (they act as `ate-client`) are untested.
+
+## License
+
+Apache License 2.0, see [LICENSE](LICENSE) and [NOTICE](NOTICE).

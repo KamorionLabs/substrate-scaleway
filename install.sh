@@ -6,13 +6,13 @@
 # overlay and the cordon component are replaced by ../overlay (see the README),
 # with the published images of that release.
 #
-# Prerequisites, from terraform-scw-sharedhosting: the substrate pool
-# (05-compute) and the stack 18-substrate (namespace ate-system, Secret
-# substrate-snapshot-s3, snapshot bucket, pool reservation policy).
+# Prerequisites, from ./terraform: the Substrate node pool, the namespace
+# ate-system with the Secret substrate-snapshot-s3, the snapshot bucket and
+# the pool reservation policy.
 #
 # Usage:
-#   ./install.sh --context admin@sharedhosting-production \
-#                --bucket sharedhosting-production-substrate-snapshots \
+#   ./install.sh --context <kube context> \
+#                --bucket <terraform output snapshot_bucket> \
 #                [--postgres-secret substrate-postgres] \
 #                [--bootstrap-owners PRINCIPAL[,PRINCIPAL...]] \
 #                [--ingress-allowed-spiffe-ids ID[,ID...]] [--render-only]
@@ -20,8 +20,9 @@
 # --postgres-secret NAME: use an external PostgreSQL instead of the bundled
 # one. NAME is a Secret of ate-system holding
 # ATE_API_POSTGRES_OWNER_CONNECTION_STRING,
-# ATE_API_POSTGRES_READ_WRITE_CONNECTION_STRING and server-ca.pem (stack
-# 18-substrate creates it, with the database, its users and their grants).
+# ATE_API_POSTGRES_READ_WRITE_CONNECTION_STRING and server-ca.pem (the
+# terraform module creates it with var.rdb, with the database, its users and
+# their grants).
 # The values go to ate-setup through its environment and a temporary file,
 # never on the command line nor on screen.
 #
@@ -85,7 +86,7 @@ fi
 docker info >/dev/null 2>&1 || { echo "ate-setup --kind needs a running Docker (docker info)" >&2; exit 1; }
 
 kubectl get secret substrate-snapshot-s3 -n ate-system --context="${context}" >/dev/null \
-  || { echo "Secret ate-system/substrate-snapshot-s3 missing: apply stack 18-substrate first" >&2; exit 1; }
+  || { echo "Secret ate-system/substrate-snapshot-s3 missing: apply ./terraform first" >&2; exit 1; }
 
 args=(
   deploy ate-system

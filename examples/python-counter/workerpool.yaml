@@ -1,13 +1,14 @@
 # Workers for the python-counter example. The namespace must carry the label
 # that lets it run workers on the substrate pool, and the pool's template must
-# select that pool: the reservation policy of terraform-scw-sharedhosting
-# (stack 18-substrate) refuses the worker pods otherwise.
+# select that pool: the reservation policy created by ../../terraform refuses
+# the worker pods otherwise. The label is the module's default
+# workers_namespace_label.
 apiVersion: v1
 kind: Namespace
 metadata:
   name: ate-demo-python
   labels:
-    substrate.kamorion.cloud/workers: "true"
+    substrate.ate.dev/workers: "true"
     pod-security.kubernetes.io/enforce: privileged
 ---
 apiVersion: ate.dev/v1

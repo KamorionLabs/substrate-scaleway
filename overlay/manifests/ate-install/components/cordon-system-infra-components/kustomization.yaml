@@ -7,7 +7,7 @@
 # (ate.dev/workloadType=ate-system-infra and =ate-postgres). Here everything
 # Substrate runs goes to the single substrate pool of the Kapsule cluster,
 # labeled and tainted ate.dev/sandboxClass=gvisor
-# (terraform-scw-sharedhosting, stack 05-compute). That pool is also labeled
+# (terraform/, var.pool). That pool is also labeled
 # ate.dev/workloadType=ate-postgres, only because ate-setup checks that such
 # a node exists before it applies PostgreSQL.
 apiVersion: kustomize.config.k8s.io/v1alpha1

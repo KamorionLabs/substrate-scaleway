@@ -84,6 +84,28 @@ kubectl create token alice -n ate-operators --audience api.ate-system.svc --dura
 kubectl ate --token-file alice.token get atespaces
 ```
 
+### People: sign in with your identity provider
+
+ServiceAccount tokens are fine for the bootstrap owners; day to day, let
+people use their own identity. With Microsoft Entra ID:
+
+1. Register an application with an exposed scope (`api://agent-substrate/access_as_user`),
+   access tokens v2, **assignment required**, and Azure CLI
+   (`04b07795-8ddb-461a-bbee-02f9e1bf7b46`) pre-authorized for the scope.
+2. Add a provider to the ConfigMap `ate-system/ate-api-authentication`
+   (`issuer: https://login.microsoftonline.com/<tenant>/v2.0`,
+   `audiences: [<application client id>]`) and restart `ate-api-server`.
+3. Each person gets a token, and an owner grants their `sub` in an access
+   policy (`kubectl ate create access-policy --global`, member `user:<sub>`):
+
+```bash
+az account get-access-token --scope api://agent-substrate/access_as_user --query accessToken -o tsv > me.token
+kubectl ate --token-file me.token get atespaces   # PermissionDenied names your principal until granted
+```
+
+Entra's `sub` is opaque and specific to the user and the application, so it
+cannot collide with a Kubernetes principal.
+
 Workers: a namespace running `WorkerPool`s needs the label
 `substrate.ate.dev/workers=true`, and each `WorkerPool` needs
 `template.nodeSelector: {ate.dev/sandboxClass: gvisor}`. See

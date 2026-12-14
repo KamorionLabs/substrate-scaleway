@@ -15,7 +15,8 @@
 #                --bucket <terraform output snapshot_bucket> \
 #                [--postgres-secret substrate-postgres] \
 #                [--bootstrap-owners PRINCIPAL[,PRINCIPAL...]] \
-#                [--ingress-allowed-spiffe-ids ID[,ID...]] [--render-only]
+#                [--ingress-allowed-spiffe-ids ID[,ID...]] \
+#                [--credential-providers JSON] [--only atenet] [--render-only]
 #
 # --postgres-secret NAME: use an external PostgreSQL instead of the bundled
 # one. NAME is a Secret of ate-system holding
@@ -30,6 +31,15 @@
 # system:serviceaccount:ate-operators:jean. Without it, ate-setup makes the
 # shared ate-system/ate-client ServiceAccount the owner: anyone who can mint
 # a token for it owns the install.
+#
+# --credential-providers: the egress gateway's credential providers, as
+# ate-setup's --credential-provider JSON. Default: the bundled Kubernetes
+# Secrets provider. Example with an external one:
+#   '[{"name":"k8s.io"},{"name":"1password.com","address":"op-credential-provider.ate-system.svc:50051"}]'
+#
+# --only atenet: redeploy only the network dataplane (router and egress
+# gateway), e.g. after changing --credential-providers. Pass the same
+# --credential-providers and --ingress-allowed-spiffe-ids as the full install.
 set -euo pipefail
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -37,6 +47,7 @@ here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "${here}/substrate.version"
 
 context="" bucket="" ingress_ids="" postgres_secret="" bootstrap_owners="" render_only=false
+credential_providers='{"name":"k8s.io"}' only=""
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --context) context="$2"; shift 2 ;;
@@ -44,11 +55,14 @@ while [[ $# -gt 0 ]]; do
     --ingress-allowed-spiffe-ids) ingress_ids="$2"; shift 2 ;;
     --postgres-secret) postgres_secret="$2"; shift 2 ;;
     --bootstrap-owners) bootstrap_owners="$2"; shift 2 ;;
+    --credential-providers) credential_providers="$2"; shift 2 ;;
+    --only) only="$2"; shift 2 ;;
     --render-only) render_only=true; shift ;;
     *) echo "unknown argument: $1" >&2; exit 2 ;;
   esac
 done
 [[ -n "${context}" && -n "${bucket}" ]] || { echo "--context and --bucket are required" >&2; exit 2; }
+[[ -z "${only}" || "${only}" == atenet ]] || { echo "--only accepts atenet" >&2; exit 2; }
 
 for tool in git go kubectl; do
   command -v "${tool}" >/dev/null || { echo "missing: ${tool}" >&2; exit 1; }
@@ -89,24 +103,24 @@ kubectl get secret substrate-snapshot-s3 -n ate-system --context="${context}" >/
   || { echo "Secret ate-system/substrate-snapshot-s3 missing: apply ./terraform first" >&2; exit 1; }
 
 args=(
-  deploy ate-system
+  deploy "${only:-ate-system}"
   --kind
   --context="${context}"
   --cordon-system-infra-components
-  --sandbox-classes=gvisor
   --image-repo=ghcr.io/agent-substrate/substrate
   --image-tag="${SUBSTRATE_VERSION}"
   --storage-bucket-name="${bucket}"
   # The S3 backend reads the bucket from a gs://-style location
   # (agent-substrate/substrate#1782).
   --snapshot-location="gs://${bucket}/"
-  --credential-provider='{"name":"k8s.io"}'
+  --credential-provider="${credential_providers}"
   --rollout-timeout=10m
 )
+[[ -z "${only}" ]] && args+=(--sandbox-classes=gvisor)
 [[ -n "${ingress_ids}" ]] && args+=(--ingress-allowed-spiffe-ids="${ingress_ids}")
 [[ -n "${bootstrap_owners}" ]] && args+=(--ateapi-authz-bootstrap-owners="${bootstrap_owners}")
 
-if [[ -n "${postgres_secret}" ]]; then
+if [[ -n "${postgres_secret}" && -z "${only}" ]]; then
   secret_value() {
     local value
     value="$(kubectl get secret "${postgres_secret}" -n ate-system --context="${context}" \

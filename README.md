@@ -66,6 +66,24 @@ creates:
 ./install.sh ... --render-only   # render the manifests, touch nothing
 ```
 
+### Credential providers
+
+`--credential-providers` sets the egress gateway's credential providers, as
+`ate-setup`'s `--credential-provider` JSON (default: the bundled Kubernetes
+Secrets provider). To add an external one, such as
+[credprovider-1password](https://github.com/KamorionLabs/credprovider-1password),
+redeploy only the network dataplane:
+
+```bash
+./install.sh --context <kube context> --bucket <snapshot bucket> --only atenet \
+  --ingress-allowed-spiffe-ids spiffe://cluster.local/ns/ate-system/sa/atenet-client \
+  --credential-providers '[{"name":"k8s.io"},{"name":"1password.com","address":"op-credential-provider.ate-system.svc:50051"}]'
+```
+
+Pass the same `--ingress-allowed-spiffe-ids` and `--credential-providers` to
+every later run, full install included: `ate-setup` renders the router and
+the gateway from these flags, and drops what is not passed.
+
 The release comes from `substrate.version`: its tag and the commit the tag
 must name, checked before anything is applied. To upgrade, read the release
 notes for changes to `manifests/ate-install/kind` and to the cordon

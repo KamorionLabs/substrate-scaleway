@@ -13,19 +13,29 @@
 # Usage:
 #   ./install.sh --context admin@sharedhosting-production \
 #                --bucket sharedhosting-production-substrate-snapshots \
+#                [--postgres-secret substrate-postgres] \
 #                [--ingress-allowed-spiffe-ids ID[,ID...]] [--render-only]
+#
+# --postgres-secret NAME: use an external PostgreSQL instead of the bundled
+# one. NAME is a Secret of ate-system holding
+# ATE_API_POSTGRES_OWNER_CONNECTION_STRING,
+# ATE_API_POSTGRES_READ_WRITE_CONNECTION_STRING and server-ca.pem (stack
+# 18-substrate creates it, with the database, its users and their grants).
+# The values go to ate-setup through its environment and a temporary file,
+# never on the command line nor on screen.
 set -euo pipefail
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=substrate.version
 source "${here}/substrate.version"
 
-context="" bucket="" ingress_ids="" render_only=false
+context="" bucket="" ingress_ids="" postgres_secret="" render_only=false
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --context) context="$2"; shift 2 ;;
     --bucket) bucket="$2"; shift 2 ;;
     --ingress-allowed-spiffe-ids) ingress_ids="$2"; shift 2 ;;
+    --postgres-secret) postgres_secret="$2"; shift 2 ;;
     --render-only) render_only=true; shift ;;
     *) echo "unknown argument: $1" >&2; exit 2 ;;
   esac
@@ -87,5 +97,22 @@ args=(
 )
 [[ -n "${ingress_ids}" ]] && args+=(--ingress-allowed-spiffe-ids="${ingress_ids}")
 
+if [[ -n "${postgres_secret}" ]]; then
+  secret_value() {
+    local value
+    value="$(kubectl get secret "${postgres_secret}" -n ate-system --context="${context}" \
+      -o "jsonpath={.data.$1}")" || exit 1
+    [[ -n "${value}" ]] || { echo "Secret ate-system/${postgres_secret} has no key $1" >&2; exit 1; }
+    printf '%s' "${value}" | base64 -d
+  }
+  ATE_API_POSTGRES_OWNER_CONNECTION_STRING="$(secret_value ATE_API_POSTGRES_OWNER_CONNECTION_STRING)"
+  ATE_API_POSTGRES_READ_WRITE_CONNECTION_STRING="$(secret_value ATE_API_POSTGRES_READ_WRITE_CONNECTION_STRING)"
+  export ATE_API_POSTGRES_OWNER_CONNECTION_STRING ATE_API_POSTGRES_READ_WRITE_CONNECTION_STRING
+  ca_file="$(mktemp)"
+  trap 'rm -f "${ca_file}"' EXIT
+  secret_value 'server-ca\.pem' > "${ca_file}"
+  args+=(--ateapi-postgres-server-ca-file="${ca_file}")
+fi
+
 cd "${src}"
-exec go run ./cmd/ate-setup "${args[@]}"
+go run ./cmd/ate-setup "${args[@]}"

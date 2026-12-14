@@ -29,6 +29,20 @@ remplacés par `overlay/` :
 ./install.sh ... --render-only   # rend les manifestes sans toucher au cluster
 ```
 
+### PostgreSQL externe
+
+`--postgres-secret substrate-postgres` installe Substrate sur une base
+existante au lieu du PostgreSQL embarqué. Le Secret (namespace `ate-system`)
+porte `ATE_API_POSTGRES_OWNER_CONNECTION_STRING`,
+`ATE_API_POSTGRES_READ_WRITE_CONNECTION_STRING` (`sslmode=verify-ca`,
+`sslrootcert=/run/postgres-server-ca/server-ca.pem`) et `server-ca.pem`.
+La base, ses deux utilisateurs (`substrate_owner`, `substrate_readwrite`,
+qui servent aussi de rôles : aucun droit admin requis) et le schéma
+`substrate` doivent exister avant ; sur Scaleway RDB, le stack
+`18-substrate` de terraform-scw-sharedhosting les crée. Passer du
+PostgreSQL embarqué à une base externe ne migre aucune donnée, et
+l'installeur ne supprime pas l'ancien StatefulSet : le retirer à la main.
+
 La version vient de `substrate.version` (tag **et** commit attendu, vérifié).
 Monter de version : lire les notes de release pour `manifests/ate-install/kind`
 et le composant cordon, mettre à jour les deux valeurs, `--render-only`, puis
@@ -44,6 +58,10 @@ n'aurait pas d'`atelet`).
 
 ## Limites connues
 
+- **Propriétaire par défaut** : sans `--ateapi-authz-bootstrap-owners`, le
+  compte de service `ate-system/ate-client` est propriétaire global de
+  l'installation. Le remplacer par les identités des opérateurs avant
+  d'ouvrir l'accès.
 - **Une seule clé S3 pour tous les snapshots** : sur S3, Substrate n'a pas
   encore de credential par acteur ([#4126](https://github.com/agent-substrate/substrate/issues/4126)).
   Chaque `atelet` la détient. Données d'essai seulement.

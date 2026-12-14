@@ -1,0 +1,18 @@
+# Replaces upstream's kind ate-otel-config.yaml, whose endpoint is the
+# in-cluster collector this install does not deploy. No exporter until the
+# cluster's own observability (stack 08-observability) is wired: traces and
+# metrics off, logs to stdout. Every control plane workload reads this
+# ConfigMap through envFrom; ate-controller passes the ATE_WORKER_* values to
+# the worker pods.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: ate-otel-config
+  namespace: ate-system
+data:
+  OTEL_TRACES_EXPORTER: none
+  OTEL_METRICS_EXPORTER: none
+  OTEL_LOGS_EXPORTER: console
+  ATE_WORKER_OTEL_TRACES_EXPORTER: none
+  ATE_WORKER_OTEL_METRICS_EXPORTER: none
+  ATE_WORKER_OTEL_LOGS_EXPORTER: console

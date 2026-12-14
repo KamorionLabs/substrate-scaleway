@@ -1,0 +1,47 @@
+# Replaces upstream's kind/ate-api-server: snapshots on Scaleway Object
+# Storage instead of rustfs. The Secret substrate-snapshot-s3 (region,
+# endpoint, key) is created by terraform-scw-sharedhosting, stack
+# 18-substrate, before install.sh runs.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+resources:
+  - ../../ate-api-server.yaml
+
+patches:
+  - patch: |-
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata:
+        name: ate-api-server
+        namespace: ate-system
+      spec:
+        template:
+          spec:
+            initContainers:
+            - name: objectstore-plugin
+              env:
+              - name: ATE_STORAGE_BACKEND
+                value: s3
+              - name: AWS_S3_USE_PATH_STYLE
+                value: "true"
+              - name: AWS_REGION
+                valueFrom:
+                  secretKeyRef:
+                    name: substrate-snapshot-s3
+                    key: AWS_REGION
+              - name: AWS_ENDPOINT_URL
+                valueFrom:
+                  secretKeyRef:
+                    name: substrate-snapshot-s3
+                    key: AWS_ENDPOINT_URL
+              - name: AWS_ACCESS_KEY_ID
+                valueFrom:
+                  secretKeyRef:
+                    name: substrate-snapshot-s3
+                    key: AWS_ACCESS_KEY_ID
+              - name: AWS_SECRET_ACCESS_KEY
+                valueFrom:
+                  secretKeyRef:
+                    name: substrate-snapshot-s3
+                    key: AWS_SECRET_ACCESS_KEY

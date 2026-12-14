@@ -1,0 +1,38 @@
+# Replaces upstream's kind/postgres: the bundled PostgreSQL, sized for one
+# PRO2-XS node shared with the control plane and the workers (upstream's base
+# requests 2 CPU), on a 10 Gi Scaleway Block Storage volume. Placement comes
+# from the cordon component. A move to the shared RDB instance needs its NOLOGIN
+# roles and grants provisioned first (docs/guides/postgres.md, "BYO DB").
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+resources:
+  - ../../postgres/postgres.yaml
+
+patches:
+  - patch: |-
+      apiVersion: apps/v1
+      kind: StatefulSet
+      metadata:
+        name: postgres
+        namespace: ate-system
+      spec:
+        template:
+          spec:
+            containers:
+            - name: postgres
+              resources:
+                requests:
+                  cpu: 250m
+                  memory: 512Mi
+                limits:
+                  cpu: "2"
+                  memory: 2Gi
+  - target:
+      kind: StatefulSet
+      name: postgres
+      namespace: ate-system
+    patch: |-
+      - op: replace
+        path: /spec/volumeClaimTemplates/0/spec/resources/requests/storage
+        value: 10Gi

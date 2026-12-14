@@ -1,0 +1,52 @@
+# Replaces upstream's component of the same name, which ate-setup layers over
+# every control plane apply under --cordon-system-infra-components (the
+# bundle, ate-api-server redeploys, the podcert controller, PostgreSQL, the
+# egress gateway and the credential provider).
+#
+# Upstream pins these workloads to two pools of their own
+# (ate.dev/workloadType=ate-system-infra and =ate-postgres). Here everything
+# Substrate runs goes to the single substrate pool of the Kapsule cluster,
+# labeled and tainted ate.dev/sandboxClass=gvisor
+# (terraform-scw-sharedhosting, stack 05-compute). That pool is also labeled
+# ate.dev/workloadType=ate-postgres, only because ate-setup checks that such
+# a node exists before it applies PostgreSQL.
+apiVersion: kustomize.config.k8s.io/v1alpha1
+kind: Component
+
+patches:
+  - target:
+      kind: Deployment
+      name: ate-api-server|ate-idp-server|ate-controller|atenet-router|atenet-egress|podcertificate-controller|k8s-credential-provider|fake-workersync
+    patch: |-
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata:
+        name: overridden-by-target
+      spec:
+        template:
+          spec:
+            nodeSelector:
+              ate.dev/sandboxClass: gvisor
+            tolerations:
+            - key: ate.dev/sandboxClass
+              operator: Equal
+              value: gvisor
+              effect: NoSchedule
+  - target:
+      kind: StatefulSet
+      name: postgres
+    patch: |-
+      apiVersion: apps/v1
+      kind: StatefulSet
+      metadata:
+        name: overridden-by-target
+      spec:
+        template:
+          spec:
+            nodeSelector:
+              ate.dev/sandboxClass: gvisor
+            tolerations:
+            - key: ate.dev/sandboxClass
+              operator: Equal
+              value: gvisor
+              effect: NoSchedule

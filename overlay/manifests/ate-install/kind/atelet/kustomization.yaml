@@ -1,0 +1,89 @@
+# Replaces upstream's kind/atelet.
+#
+# - Snapshots on Scaleway Object Storage (same Secret as ate-api-server).
+# - No kubelet image credential provider: upstream mounts GKE's host paths
+#   (/home/kubernetes/bin, /etc/srv/kubernetes/cri_auth_config.yaml), which a
+#   Kapsule node does not have (agent-substrate/substrate#2669). Worker images
+#   must therefore be public, or pulled through a credential the actor gets
+#   another way.
+# - Pinned to the substrate pool: atelet runs as root with hostPath mounts,
+#   it must never land on a tenant node. Its upstream toleration
+#   (ate.dev/sandboxClass, Exists) already lets it onto the pool.
+#
+# The two credential-provider flags are removed by value (test, then
+# remove): a release that reorders the args fails the build here instead of
+# dropping the wrong flag.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+resources:
+  - ../../atelet.yaml
+
+patches:
+  - target:
+      kind: DaemonSet
+      name: atelet
+    patch: |-
+      - op: test
+        path: /spec/template/spec/containers/0/name
+        value: atelet
+      - op: test
+        path: /spec/template/spec/containers/0/args/0
+        value: --image-credential-provider-config=/run/image-credential-provider/config.yaml
+      - op: test
+        path: /spec/template/spec/containers/0/args/1
+        value: --image-credential-provider-bin-dir=/run/image-credential-provider/bin
+      - op: remove
+        path: /spec/template/spec/containers/0/args/1
+      - op: remove
+        path: /spec/template/spec/containers/0/args/0
+  - patch: |-
+      apiVersion: apps/v1
+      kind: DaemonSet
+      metadata:
+        name: atelet
+        namespace: ate-system
+      spec:
+        template:
+          spec:
+            nodeSelector:
+              ate.dev/sandboxClass: gvisor
+            containers:
+            - name: atelet
+              volumeMounts:
+              - mountPath: /run/image-credential-provider/bin
+                $patch: delete
+              - mountPath: /run/image-credential-provider/config.yaml
+                $patch: delete
+            volumes:
+            - name: image-credential-provider-bin
+              $patch: delete
+            - name: image-credential-provider-config
+              $patch: delete
+            initContainers:
+            - name: objectstore-plugin
+              env:
+              - name: ATE_STORAGE_BACKEND
+                value: s3
+              - name: AWS_S3_USE_PATH_STYLE
+                value: "true"
+              - name: AWS_REGION
+                valueFrom:
+                  secretKeyRef:
+                    name: substrate-snapshot-s3
+                    key: AWS_REGION
+              - name: AWS_ENDPOINT_URL
+                valueFrom:
+                  secretKeyRef:
+                    name: substrate-snapshot-s3
+                    key: AWS_ENDPOINT_URL
+              - name: AWS_ACCESS_KEY_ID
+                valueFrom:
+                  secretKeyRef:
+                    name: substrate-snapshot-s3
+                    key: AWS_ACCESS_KEY_ID
+              - name: AWS_SECRET_ACCESS_KEY
+                valueFrom:
+                  secretKeyRef:
+                    name: substrate-snapshot-s3
+                    key: AWS_SECRET_ACCESS_KEY

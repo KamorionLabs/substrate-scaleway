@@ -1,0 +1,91 @@
+#!/usr/bin/env bash
+# Installs (or upgrades) Agent Substrate on a Kapsule cluster.
+#
+# ate-setup, Substrate's own installer, knows GKE and kind only. This script
+# runs it in kind mode, from a checkout of the pinned release where the kind
+# overlay and the cordon component are replaced by ../overlay (see the README),
+# with the published images of that release.
+#
+# Prerequisites, from terraform-scw-sharedhosting: the substrate pool
+# (05-compute) and the stack 18-substrate (namespace ate-system, Secret
+# substrate-snapshot-s3, snapshot bucket, pool reservation policy).
+#
+# Usage:
+#   ./install.sh --context admin@sharedhosting-production \
+#                --bucket sharedhosting-production-substrate-snapshots \
+#                [--ingress-allowed-spiffe-ids ID[,ID...]] [--render-only]
+set -euo pipefail
+
+here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck source=substrate.version
+source "${here}/substrate.version"
+
+context="" bucket="" ingress_ids="" render_only=false
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --context) context="$2"; shift 2 ;;
+    --bucket) bucket="$2"; shift 2 ;;
+    --ingress-allowed-spiffe-ids) ingress_ids="$2"; shift 2 ;;
+    --render-only) render_only=true; shift ;;
+    *) echo "unknown argument: $1" >&2; exit 2 ;;
+  esac
+done
+[[ -n "${context}" && -n "${bucket}" ]] || { echo "--context and --bucket are required" >&2; exit 2; }
+
+for tool in git go kubectl; do
+  command -v "${tool}" >/dev/null || { echo "missing: ${tool}" >&2; exit 1; }
+done
+
+# Pinned checkout, reset on every run so that no overlay of an earlier run
+# or version survives.
+src="${XDG_CACHE_HOME:-${HOME}/.cache}/substrate-scaleway/${SUBSTRATE_VERSION}"
+if [[ ! -d "${src}/.git" ]]; then
+  git clone --quiet --depth 1 --branch "${SUBSTRATE_VERSION}" \
+    https://github.com/agent-substrate/substrate.git "${src}"
+fi
+git -C "${src}" reset --quiet --hard
+git -C "${src}" clean --quiet -fdx
+actual="$(git -C "${src}" rev-parse HEAD)"
+if [[ "${actual}" != "${SUBSTRATE_COMMIT}" ]]; then
+  echo "tag ${SUBSTRATE_VERSION} names ${actual}, expected ${SUBSTRATE_COMMIT}: refusing" >&2
+  exit 1
+fi
+cp -R "${here}/overlay/." "${src}/"
+
+# Render every piece the overlay touches, so a release that moved them fails
+# here, before the cluster is touched.
+ate="${src}/manifests/ate-install"
+render() { kubectl kustomize --load-restrictor LoadRestrictionsNone "$1" >/dev/null || { echo "render failed: $1" >&2; exit 1; }; }
+render "${ate}/kind"
+render "${ate}/kind/postgres"
+if [[ "${render_only}" == true ]]; then
+  kubectl kustomize --load-restrictor LoadRestrictionsNone "${ate}/kind"
+  exit 0
+fi
+
+# ate-setup --kind checks that Docker answers, though it builds and runs
+# nothing locally with --image-repo.
+docker info >/dev/null 2>&1 || { echo "ate-setup --kind needs a running Docker (docker info)" >&2; exit 1; }
+
+kubectl get secret substrate-snapshot-s3 -n ate-system --context="${context}" >/dev/null \
+  || { echo "Secret ate-system/substrate-snapshot-s3 missing: apply stack 18-substrate first" >&2; exit 1; }
+
+args=(
+  deploy ate-system
+  --kind
+  --context="${context}"
+  --cordon-system-infra-components
+  --sandbox-classes=gvisor
+  --image-repo=ghcr.io/agent-substrate/substrate
+  --image-tag="${SUBSTRATE_VERSION}"
+  --storage-bucket-name="${bucket}"
+  # The S3 backend reads the bucket from a gs://-style location
+  # (agent-substrate/substrate#1782).
+  --snapshot-location="gs://${bucket}/"
+  --credential-provider='{"name":"k8s.io"}'
+  --rollout-timeout=10m
+)
+[[ -n "${ingress_ids}" ]] && args+=(--ingress-allowed-spiffe-ids="${ingress_ids}")
+
+cd "${src}"
+exec go run ./cmd/ate-setup "${args[@]}"

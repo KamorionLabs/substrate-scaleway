@@ -1,0 +1,6 @@
+# Agent Substrate release installed by install.sh, and the commit its tag must
+# name (checked before anything is applied). Bump both together, after reading
+# the release notes for changes to manifests/ate-install/kind and to the
+# cordon-system-infra-components component, which overlay/ replaces.
+SUBSTRATE_VERSION=v1.0.1
+SUBSTRATE_COMMIT=20778a6dbb01f13024642851bb592bf67c9fec05

@@ -1,0 +1,24 @@
+# Replaces upstream's manifests/ate-install/kind/kustomization.yaml.
+#
+# ate-setup only knows two installs: GKE (GCS, Workload Identity) and kind
+# (S3). A Kapsule cluster is neither, but the kind path is the generic one
+# once its laptop pieces are taken out, so install.sh runs ate-setup --kind
+# over a checkout where this directory is replaced (agent-substrate/substrate
+# #1782 tracks a generic install).
+#
+# Left out from upstream's kind bundle: rustfs (snapshots go to Scaleway
+# Object Storage), the in-cluster OpenTelemetry collector and Prometheus.
+# Placement on the substrate pool comes from the cordon component
+# (../components/cordon-system-infra-components), which ate-setup layers over
+# every control plane apply under --cordon-system-infra-components.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+resources:
+  - ./ate-api-server
+  - ../ate-idp-server.yaml
+  - ../ate-controller.yaml
+  - ./atelet
+  - ../atenet-router.yaml
+  - ../ate-system-networkpolicies.yaml
+  - ate-otel-config.yaml

@@ -1,0 +1,35 @@
+# Workers for the python-counter example. The namespace must carry the label
+# that lets it run workers on the substrate pool, and the pool's template must
+# select that pool: the reservation policy of terraform-scw-sharedhosting
+# (stack 18-substrate) refuses the worker pods otherwise.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: ate-demo-python
+  labels:
+    substrate.kamorion.cloud/workers: "true"
+    pod-security.kubernetes.io/enforce: privileged
+---
+apiVersion: ate.dev/v1
+kind: WorkerPool
+metadata:
+  name: python-counter
+  namespace: ate-demo-python
+  labels:
+    workload: python-counter
+spec:
+  replicas: 2
+  # Published with each release; pinned by digest (v1.0.1).
+  workerImage: ghcr.io/agent-substrate/substrate/ateworker-gvisor:v1.0.1@sha256:fd0c6a46d6c69d485856171e632906e774594bea9d00011a4d7038be3e084a2a
+  sandboxClasses:
+  - name: gvisor
+  template:
+    nodeSelector:
+      ate.dev/sandboxClass: gvisor
+    resources:
+      limits:
+        cpu: "1"
+        memory: 1Gi
+      requests:
+        cpu: 250m
+        memory: 1Gi

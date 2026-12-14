@@ -1,0 +1,55 @@
+# A stateful counter written inline in Python, so that the example needs no
+# image build: a public image pinned by digest, the code in the command.
+# Each POST increments three counters, like upstream's demos/counter:
+#   memory  - a Python variable (survives only a MEMORY snapshot)
+#   rootfs  - /rootfs-counter.txt on the container root filesystem
+#   volume  - /data/counter.txt on a durableDir volume
+metadata:
+  atespace: ate-demo-python
+  name: python-counter
+workerSelector:
+  matchLabels:
+    workload: python-counter
+containers:
+- name: counter
+  image: docker.io/library/python:3.12-alpine@sha256:bc21b0346f531d55bcf3759f1f03df668fa0f0ba6bb1f5fa50f395f9dd680ea7
+  command:
+  - python3
+  - -u
+  - -c
+  - |
+    import http.server, os
+    memory = 0
+    def bump(path):
+        n = int(open(path).read()) + 1 if os.path.exists(path) else 1
+        open(path, "w").write(str(n))
+        return n
+    class H(http.server.BaseHTTPRequestHandler):
+        def reply(self, body):
+            self.send_response(200)
+            self.send_header("Content-Type", "text/plain")
+            self.end_headers()
+            self.wfile.write(body.encode())
+        def do_GET(self):
+            self.reply("ok\n")
+        def do_POST(self):
+            global memory
+            memory += 1
+            self.reply(f"memory={memory} rootfs={bump('/rootfs-counter.txt')} volume={bump('/data/counter.txt')}\n")
+    http.server.ThreadingHTTPServer(("", 80), H).serve_forever()
+  wakeupProbe:
+    httpGet:
+      path: /readyz
+      port: 80
+  volumeMounts:
+  - name: data
+    mountPath: /data
+resources:
+  limits:
+    cpuMillicores: 500
+    memoryBytes: 268435456 # 256Mi
+snapshotConfig:
+  preferredFidelity: SNAPSHOT_FIDELITY_MEMORY
+volumes:
+- name: data
+  durableDir: {}

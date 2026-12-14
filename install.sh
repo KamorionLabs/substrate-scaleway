@@ -14,6 +14,7 @@
 #   ./install.sh --context admin@sharedhosting-production \
 #                --bucket sharedhosting-production-substrate-snapshots \
 #                [--postgres-secret substrate-postgres] \
+#                [--bootstrap-owners PRINCIPAL[,PRINCIPAL...]] \
 #                [--ingress-allowed-spiffe-ids ID[,ID...]] [--render-only]
 #
 # --postgres-secret NAME: use an external PostgreSQL instead of the bundled
@@ -23,19 +24,25 @@
 # 18-substrate creates it, with the database, its users and their grants).
 # The values go to ate-setup through its environment and a temporary file,
 # never on the command line nor on screen.
+#
+# --bootstrap-owners: global owners of ate-api-server, e.g.
+# system:serviceaccount:ate-operators:jean. Without it, ate-setup makes the
+# shared ate-system/ate-client ServiceAccount the owner: anyone who can mint
+# a token for it owns the install.
 set -euo pipefail
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=substrate.version
 source "${here}/substrate.version"
 
-context="" bucket="" ingress_ids="" postgres_secret="" render_only=false
+context="" bucket="" ingress_ids="" postgres_secret="" bootstrap_owners="" render_only=false
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --context) context="$2"; shift 2 ;;
     --bucket) bucket="$2"; shift 2 ;;
     --ingress-allowed-spiffe-ids) ingress_ids="$2"; shift 2 ;;
     --postgres-secret) postgres_secret="$2"; shift 2 ;;
+    --bootstrap-owners) bootstrap_owners="$2"; shift 2 ;;
     --render-only) render_only=true; shift ;;
     *) echo "unknown argument: $1" >&2; exit 2 ;;
   esac
@@ -96,6 +103,7 @@ args=(
   --rollout-timeout=10m
 )
 [[ -n "${ingress_ids}" ]] && args+=(--ingress-allowed-spiffe-ids="${ingress_ids}")
+[[ -n "${bootstrap_owners}" ]] && args+=(--ateapi-authz-bootstrap-owners="${bootstrap_owners}")
 
 if [[ -n "${postgres_secret}" ]]; then
   secret_value() {

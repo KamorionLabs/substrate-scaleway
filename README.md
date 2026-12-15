@@ -80,8 +80,15 @@ redeploy only the network dataplane:
   --credential-providers '[{"name":"k8s.io"},{"name":"1password.com","address":"op-credential-provider.ate-system.svc:50051"}]'
 ```
 
-Pass the same `--ingress-allowed-spiffe-ids` and `--credential-providers` to
-every later run, full install included: `ate-setup` renders the router and
+### Public actor JWT issuer
+
+To let relying parties outside the cluster (cloud workload identity
+federation) trust actor JWTs, serve the issuer's discovery document and key
+set publicly (upstream `docs/guides/actor-jwt-federation.md`), then install
+with `--actor-jwt-issuer https://<public host>`.
+
+Pass the same `--ingress-allowed-spiffe-ids`, `--credential-providers` and
+`--actor-jwt-issuer` to every later run, full install included: `ate-setup` renders the router and
 the gateway from these flags, and drops what is not passed.
 
 The release comes from `substrate.version`: its tag and the commit the tag

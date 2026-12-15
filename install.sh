@@ -16,7 +16,8 @@
 #                [--postgres-secret substrate-postgres] \
 #                [--bootstrap-owners PRINCIPAL[,PRINCIPAL...]] \
 #                [--ingress-allowed-spiffe-ids ID[,ID...]] \
-#                [--credential-providers JSON] [--only atenet] [--render-only]
+#                [--credential-providers JSON] [--actor-jwt-issuer URL] \
+#                [--only atenet] [--render-only]
 #
 # --postgres-secret NAME: use an external PostgreSQL instead of the bundled
 # one. NAME is a Secret of ate-system holding
@@ -37,6 +38,10 @@
 # Secrets provider. Example with an external one:
 #   '[{"name":"k8s.io"},{"name":"1password.com","address":"op-credential-provider.ate-system.svc:50051"}]'
 #
+# --actor-jwt-issuer URL: the issuer of actor JWTs, served publicly for
+# relying parties outside the cluster (docs/guides/actor-jwt-federation.md).
+# Default: Substrate's in-cluster issuer.
+#
 # --only atenet: redeploy only the network dataplane (router and egress
 # gateway), e.g. after changing --credential-providers. Pass the same
 # --credential-providers and --ingress-allowed-spiffe-ids as the full install.
@@ -47,7 +52,7 @@ here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "${here}/substrate.version"
 
 context="" bucket="" ingress_ids="" postgres_secret="" bootstrap_owners="" render_only=false
-credential_providers='{"name":"k8s.io"}' only=""
+credential_providers='{"name":"k8s.io"}' only="" actor_jwt_issuer=""
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --context) context="$2"; shift 2 ;;
@@ -57,6 +62,7 @@ while [[ $# -gt 0 ]]; do
     --bootstrap-owners) bootstrap_owners="$2"; shift 2 ;;
     --credential-providers) credential_providers="$2"; shift 2 ;;
     --only) only="$2"; shift 2 ;;
+    --actor-jwt-issuer) actor_jwt_issuer="$2"; shift 2 ;;
     --render-only) render_only=true; shift ;;
     *) echo "unknown argument: $1" >&2; exit 2 ;;
   esac
@@ -118,6 +124,7 @@ args=(
 )
 [[ -z "${only}" ]] && args+=(--sandbox-classes=gvisor)
 [[ -n "${ingress_ids}" ]] && args+=(--ingress-allowed-spiffe-ids="${ingress_ids}")
+[[ -n "${actor_jwt_issuer}" ]] && args+=(--actor-jwt-issuer="${actor_jwt_issuer}")
 [[ -n "${bootstrap_owners}" ]] && args+=(--ateapi-authz-bootstrap-owners="${bootstrap_owners}")
 
 if [[ -n "${postgres_secret}" && -z "${only}" ]]; then
